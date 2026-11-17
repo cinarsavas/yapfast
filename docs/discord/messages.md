@@ -720,11 +720,31 @@ composer offers the slash commands:
   message. Enter sends nothing while the room's commands are still coming,
   and Up doesn't edit the last message while the picker or a command is
   open.
+- With nothing typed after the `/`, the picker lists every command in
+  sections, as Discord's does. "Frequently Used" comes first: up to five
+  commands, those run from Yapfast since it started (latest first), then
+  those the account runs most as Discord's settings count them for all its
+  clients (`FrecencyUserSettings.application_command_frecency`, field 7 of
+  the second settings protobuf, a map of `FrecencyItem`s ranked as the emoji
+  used are). Its keys name a command by id and a subcommand by id and names;
+  docs.discord.food doesn't give their separator, so any character other
+  than a letter, a digit, `-` or `_` separates the parts, and a key naming
+  only a command with subcommands takes its first. Those settings come in
+  the request a start makes for the favourite GIFs and emoji, so they cost
+  nothing more, and follow USER_SETTINGS_PROTO_UPDATE.
+  Yapfast never writes them. Each app's commands follow under its name and
+  icon, the apps in the order the index first names them, so a frequent
+  command shows twice. A rail of the sections' icons, a clock for
+  "Frequently Used", sits beside them with the chosen row's section lit; a
+  click scrolls its section to the top and chooses its first command.
+  Typing narrows the list to the matching commands, without sections.
 - A picked command shows as pills over the composer, one for each option,
   each as wide as its name, value and error up to the composer's width,
   wrapping onto more rows as needed, and the composer's text writes the
   focused one. Tab and Shift+Tab move
-  between them, as does a click on a pill. Escape stops writing the command,
+  between them, as does a click on a pill. Over the pills, as in Discord's,
+  the focused option's name and description show beside a button that stops
+  writing the command. Escape stops writing the command,
   and Backspace in an empty first option puts its name back to pick again.
   The `/word` typed to find it isn't kept as a draft, and neither is what an
   option holds.

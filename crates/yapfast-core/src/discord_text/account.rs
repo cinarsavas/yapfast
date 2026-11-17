@@ -1865,6 +1865,7 @@ pub(super) fn emojis(emojis: yapfast_discord::frecency::Emojis) -> crate::chat::
         favorites: emojis.favorites,
         used: emojis.used.map(places_used),
         reactions: emojis.reactions.map(places_used),
+        commands: emojis.commands.map(places_used),
     }
 }
 

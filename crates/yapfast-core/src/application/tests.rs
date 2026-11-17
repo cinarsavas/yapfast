@@ -12181,6 +12181,7 @@ fn discord_emoji_favourites_and_uses_rank_and_last_through_partial_updates() {
             ("sob".into(), used(1, &[])),
         ]),
         reactions: Some(vec![("fire".into(), used(1, &[0]))]),
+        commands: None,
     }));
     // Used most lately first; even an old use counts for something, but one
     // with no recent uses isn't frequent.

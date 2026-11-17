@@ -2469,6 +2469,9 @@ pub struct DiscordEmojis {
     pub used: Option<Vec<(String, PlaceUses)>>,
     /// Those it reacts with, which its clients count apart.
     pub reactions: Option<Vec<(String, PlaceUses)>>,
+    /// The apps' commands it runs, which the same settings count, keyed by
+    /// the command's id and a subcommand's names after it.
+    pub commands: Option<Vec<(String, PlaceUses)>>,
 }
 
 /// A favourite GIF, as Discord's settings keep it.

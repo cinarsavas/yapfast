@@ -63,7 +63,7 @@ import { FoundRow, PickRow, ThreadRow, HeaderSearch, PinsPopover, ThreadsPopover
 import { ThreadPanel, NewThreadPanel } from "thread.slint";
 import { ActiveNowColumn, ActiveNowCard } from "active_now.slint";
 import { BotSelectDropdown, BotModalDialog, SelectChoice, ModalField } from "interactions.slint";
-import { CommandChoice, CommandOptionPill, CommandList } from "app_commands.slint";
+import { CommandChoice, CommandOptionPill, CommandSection, CommandList } from "app_commands.slint";
 import { PostTag, PostRow, PostTagChoice, ForumPanel } from "forum.slint";
 import { BrowseRow, BrowseScreen } from "browse.slint";
 
@@ -89,7 +89,7 @@ export { ContactRow, PlaceRow, ReactionPill, ReactorRow, PollAnswerDraft } from 
 export { FoundRow, PickRow } from "header.slint";
 export { GifTile, GifFavorites } from "gifs.slint";
 export { SelectChoice, ModalField } from "interactions.slint";
-export { CommandChoice, CommandOptionPill } from "app_commands.slint";
+export { CommandChoice, CommandOptionPill, CommandSection } from "app_commands.slint";
 
 export component YapfastWindow inherits Window {
     /// "Yapfast", or "(3) Yapfast" with mentions and DMs waiting, as a browser
@@ -485,6 +485,9 @@ export component YapfastWindow inherits Window {
     /// heading that says which, or why there are none; the chosen row.
     in property <bool> command-picker-open;
     in property <[CommandChoice]> command-choices;
+    /// With nothing typed after the `/`, the picker's sections, "Frequently
+    /// Used" and each app's, for the rail beside it.
+    in property <[CommandSection]> command-sections;
     in property <string> command-heading;
     /// The rows are commands rather than an option's values.
     in property <bool> command-rows-are-commands;
@@ -4335,9 +4338,10 @@ export component YapfastWindow inherits Window {
         x: composer-box.absolute-position.x;
         width: composer-box.width;
         y: composer-box.absolute-position.y - (root.compose-label != "" ? 36px : 0px) - self.height - 8px;
-        choices: root.command-choices; heading: root.command-heading;
+        choices: root.command-choices; sections: root.command-sections; heading: root.command-heading;
         choice-index: root.command-choice-index; commands: root.command-rows-are-commands;
         chosen(index) => { root.pick-command(index); }
+        highlighted(index) => { root.command-choice-index = index; }
     }
     if root.mentions.length > 0 && root.composer-enabled && !root.suggesting-aside && !root.suggesting-edit && !root.command-picker-open: MentionList {
         x: composer-box.absolute-position.x;

@@ -4,14 +4,21 @@
 //! window's lists from it and binds their callbacks, and gives a message's
 //! menu its "Apps" (a person's are `menus.rs`'s).
 
-use yapfast_core::application::CommandTarget;
+use yapfast_core::application::{Application, CommandTarget};
 
 use super::*;
+
+/// The heights CommandList (ui/app_commands.slint) lays its rows out by: a
+/// command's row, a value's, and a section's heading over its first row.
+const COMMAND_ROW: f32 = 52.0;
+const VALUE_ROW: f32 = 44.0;
+const HEADING: f32 = 32.0;
 
 /// Binds the command picker's and the "Apps" submenus' callbacks, and gives
 /// the window the lists `show_app_commands` fills.
 pub(super) fn bind(window: &YapfastWindow, adapter: &Rc<RefCell<Adapter>>) {
     window.set_command_choices(ModelRc::new(VecModel::<CommandChoice>::default()));
+    window.set_command_sections(ModelRc::new(VecModel::<CommandSection>::default()));
     window.set_command_options(ModelRc::new(VecModel::<CommandOptionPill>::default()));
     window.set_app_menu_commands(ModelRc::new(VecModel::<CommandChoice>::default()));
     let state = adapter.clone();
@@ -170,7 +177,7 @@ impl Adapter {
                 app: command.app_name.as_str().into(),
                 icon: cached_picture(&mut self.pictures, state, command.app_icon.as_deref()),
                 name: command.name.as_str().into(),
-                description: SharedString::default(),
+                ..Default::default()
             })
             .collect();
         let model = window.get_app_menu_commands();
@@ -191,14 +198,42 @@ impl Adapter {
             .filter_map(|row| row.icon.clone())
             .filter(|icon| !state.pictures.contains_key(icon))
             .collect();
+        let commands = state.command_draft().is_none();
+        let row_height = if commands { COMMAND_ROW } else { VALUE_ROW };
+        // Each row's place in the list, under its section's heading if it
+        // starts one, and the section it's in.
+        let mut top = 0.0;
+        let mut section = -1;
         let choices: Vec<CommandChoice> = rows
             .iter()
-            .map(|row| CommandChoice {
-                id: SharedString::default(),
-                app: row.app.as_str().into(),
-                icon: cached_picture(&mut self.pictures, state, row.icon.as_deref()),
-                name: row.name.as_str().into(),
-                description: row.description.as_str().into(),
+            .map(|row| {
+                let at = top;
+                if row.heading.is_some() {
+                    section += 1;
+                    top += HEADING;
+                }
+                top += row_height;
+                CommandChoice {
+                    id: SharedString::default(),
+                    app: row.app.as_str().into(),
+                    icon: cached_picture(&mut self.pictures, state, row.icon.as_deref()),
+                    name: row.name.as_str().into(),
+                    description: row.description.as_str().into(),
+                    heading: row.heading.as_deref().unwrap_or_default().into(),
+                    frequent: row.frequent,
+                    section: section.max(0),
+                    top: at,
+                }
+            })
+            .collect();
+        let sections: Vec<CommandSection> = Application::command_sections(&rows)
+            .into_iter()
+            .map(|listed| CommandSection {
+                name: listed.name.as_str().into(),
+                icon: cached_picture(&mut self.pictures, state, listed.icon.as_deref()),
+                frequent: listed.frequent,
+                row: listed.row as i32,
+                top: choices.get(listed.row).map_or(0.0, |choice| choice.top),
             })
             .collect();
         let command = state.command_draft();
@@ -223,7 +258,7 @@ impl Adapter {
             command.name.as_str().into()
         }));
         window.set_command_focus(command.map_or(0, |command| command.focused as i32));
-        window.set_command_rows_are_commands(command.is_none());
+        window.set_command_rows_are_commands(commands);
         // The picker shows while `/` is typed, even with nothing to list
         // yet; an option's values only when there are some.
         window.set_command_picker_open(if command.is_some() {
@@ -239,6 +274,10 @@ impl Adapter {
         let rows = window.get_command_choices();
         if let Some(model) = rows.as_any().downcast_ref::<VecModel<CommandChoice>>() {
             update_model(model, choices);
+        }
+        let model = window.get_command_sections();
+        if let Some(model) = model.as_any().downcast_ref::<VecModel<CommandSection>>() {
+            update_model(model, sections);
         }
         let rows = window.get_command_options();
         if let Some(model) = rows.as_any().downcast_ref::<VecModel<CommandOptionPill>>() {

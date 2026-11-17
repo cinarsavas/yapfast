@@ -26,6 +26,57 @@ pub struct AppCommands {
     kept: Option<(String, Arc<CommandIndex>)>,
     /// Why the open room's index couldn't load.
     pub error: Option<String>,
+    /// The commands the account runs most, best first, as Discord's
+    /// settings count them for all its clients: keys of
+    /// `application_command_frecency`, see [`command_key_matches`].
+    pub(super) frequent: Vec<String>,
+    /// The commands run from here since Yapfast started, latest first, by
+    /// the same keys, so a command just run shows among the frequent ones
+    /// before Discord's settings count it.
+    pub(super) ran_here: Vec<String>,
+}
+
+/// How many commands the picker's "Frequently Used" lists, as Discord's.
+pub(super) const FREQUENT_COMMANDS: usize = 5;
+
+/// Whether `key`, an `application_command_frecency` key, names `command`
+/// with the subcommand `path`. Discord's client keys a command by its id and
+/// a subcommand by its id and names after it; docs.discord.food doesn't give
+/// the separator, so any character that's neither a letter, a digit, `-` nor
+/// `_` separates the parts, and a server's id before the command's is
+/// passed over. A key naming only the command takes its first subcommand,
+/// as the picker would list it first.
+pub(super) fn command_key_matches(key: &str, command: &str, path: &[String], first: bool) -> bool {
+    let mut ids = false;
+    let mut names = Vec::new();
+    for part in key
+        .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+        .filter(|part| !part.is_empty())
+    {
+        if part.bytes().all(|byte| byte.is_ascii_digit()) {
+            ids |= part == command;
+        } else {
+            names.push(part);
+        }
+    }
+    ids && if names.is_empty() {
+        path.is_empty() || first
+    } else {
+        names.len() == path.len()
+            && names
+                .iter()
+                .zip(path)
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+    }
+}
+
+/// The key a command run here is counted by: its id, then its subcommand's
+/// names, as [`command_key_matches`] reads them.
+pub(super) fn command_key(command: &str, path: &[String]) -> String {
+    std::iter::once(command)
+        .chain(path.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl AppCommands {

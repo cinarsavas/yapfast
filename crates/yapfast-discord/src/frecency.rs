@@ -3,8 +3,8 @@
 //! in the second settings protobuf, a map from a server's or channel's id to
 //! a `FrecencyItem`. Discord's client ranks from the uses alone, working
 //! the item's `frecency` and `score` out again. The same protobuf keeps the
-//! account's favourite emoji and the emoji it uses, which every client of
-//! the account shares.
+//! account's favourite emoji and the emoji it uses, and the apps' commands
+//! it runs, which every client of the account shares.
 
 use base64::Engine;
 
@@ -12,11 +12,13 @@ use crate::settings::{Field, fields, varint};
 
 const FAVORITE_EMOJIS: u64 = 5;
 const EMOJI_FRECENCY: u64 = 6;
+const APPLICATION_COMMAND_FRECENCY: u64 = 7;
 const GUILD_AND_CHANNEL_FRECENCY: u64 = 12;
 const EMOJI_REACTION_FRECENCY: u64 = 13;
 const GUILD_AND_CHANNELS: u64 = 1;
 /// `FavoriteEmojis.emojis` and `EmojiFrecency.emojis`, which both emoji
-/// frecencies use.
+/// frecencies use, and `ApplicationCommandFrecency.application_commands`, a
+/// map keyed by text as `EmojiFrecency`'s is.
 const EMOJIS: u64 = 1;
 /// A map entry's key and value.
 const KEY: u64 = 1;
@@ -96,6 +98,9 @@ pub struct Emojis {
     pub favorites: Option<Vec<String>>,
     pub used: Option<Vec<(String, Uses)>>,
     pub reactions: Option<Vec<(String, Uses)>>,
+    /// The apps' commands it runs, keyed as Discord's client keys them: by
+    /// the command's id, which a subcommand's key follows with its names.
+    pub commands: Option<Vec<(String, Uses)>>,
 }
 
 /// An `EmojiFrecency`'s emoji and their uses.
@@ -121,8 +126,9 @@ fn read_emoji_uses(frecency: &[u8]) -> Vec<(String, Uses)> {
     read
 }
 
-/// The favourite and used emoji in base64 `FrecencyUserSettings`, as for
-/// [`read_places`]; `None` when it has none of them.
+/// The favourite and used emoji and the commands used in base64
+/// `FrecencyUserSettings`, as for [`read_places`]; `None` when it has none
+/// of them.
 pub fn read_emojis(encoded: &str) -> Option<Emojis> {
     let data = base64::engine::general_purpose::STANDARD
         .decode(encoded)
@@ -145,6 +151,7 @@ pub fn read_emojis(encoded: &str) -> Option<Emojis> {
             }
             EMOJI_FRECENCY => emojis.used = Some(read_emoji_uses(bytes)),
             EMOJI_REACTION_FRECENCY => emojis.reactions = Some(read_emoji_uses(bytes)),
+            APPLICATION_COMMAND_FRECENCY => emojis.commands = Some(read_emoji_uses(bytes)),
             _ => {}
         }
     }
@@ -250,6 +257,7 @@ mod tests {
                 favorites: Some(vec!["skull_crossbones".into(), "1234567890".into()]),
                 used: Some(joy.clone()),
                 reactions: Some(joy),
+                commands: None,
             })
         );
         assert_eq!(read_emojis(""), None, "an update without them");
@@ -258,5 +266,30 @@ mod tests {
         put_bytes(&mut only, FAVORITE_EMOJIS, &favorites);
         let only = base64::engine::general_purpose::STANDARD.encode(only);
         assert_eq!(read_emojis(&only).unwrap().used, None);
+    }
+
+    #[test]
+    fn reads_the_commands_used() {
+        let item = vec![(TOTAL_USES << 3) as u8, 4];
+        let mut entry = Vec::new();
+        put_bytes(&mut entry, KEY, b"1000000000000000001");
+        put_bytes(&mut entry, VALUE, &item);
+        let mut commands = Vec::new();
+        put_bytes(&mut commands, EMOJIS, &entry);
+        let mut settings = Vec::new();
+        put_bytes(&mut settings, APPLICATION_COMMAND_FRECENCY, &commands);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(settings);
+        let read = read_emojis(&encoded).expect("the commands count");
+        assert_eq!(
+            read.commands,
+            Some(vec![(
+                "1000000000000000001".to_owned(),
+                Uses {
+                    total: 4,
+                    recent: vec![],
+                },
+            )])
+        );
+        assert_eq!(read.used, None);
     }
 }

@@ -66,9 +66,12 @@ export component Composer inherits Rectangle {
     property <length> overhang: 4px;
     property <length> line: root.text-size * 1.5;
     property <bool> commanding: root.command-name != "";
-    // The command's pills, over the text, in as many rows as they take.
-    property <length> pills: root.commanding ? pill-rows.preferred-height + 6px : 0px;
     property <CommandOptionPill> focused-pill: root.command-options[root.command-focus];
+    // Over the pills, as in Discord's, the focused option's name and what
+    // it's for, with a button that stops writing the command.
+    property <length> about: root.commanding && root.command-options.length > 0 ? 26px : 0px;
+    // The command's pills, over the text, in as many rows as they take.
+    property <length> pills: root.commanding ? root.about + pill-rows.preferred-height + 6px : 0px;
     // Where the menu opens: the pointer, from the composer's corner.
     property <length> menu-x;
     property <length> menu-y;
@@ -84,8 +87,36 @@ export component Composer inherits Rectangle {
         : [root.paste-row, root.select-all-row];
     horizontal-stretch: 1;
     height: root.pills + max(48px, min(input.preferred-height + 2 * root.pad, 10 * root.line + 2 * root.pad));
+    if root.about > 0: Rectangle {
+        x: 6px; y: root.pad - 6px; width: root.width - 12px; height: root.about - 4px;
+        HorizontalLayout {
+            spacing: 8px; padding-left: 2px;
+            Text {
+                text: root.focused-pill.name; color: Theme.text; font-size: 13px; font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.focused-pill.description; color: Theme.muted; font-size: 13px;
+                vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 20px; height: 20px;
+                    border-radius: 10px;
+                    background: close-touch.has-hover ? Theme.hover : transparent;
+                    accessible-role: button; accessible-label: "Stop writing /" + root.command-name;
+                    Image { source: @image-url("icons/x.svg"); width: 12px; height: 12px; colorize: Theme.muted; }
+                    close-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.command-closed(false); }
+                    }
+                }
+            }
+        }
+    }
     pill-rows := CommandPills {
-        x: 6px; y: root.pad - 4px; width: root.width - 12px; height: self.preferred-height;
+        x: 6px; y: root.pad - 4px + root.about; width: root.width - 12px; height: self.preferred-height;
         visible: root.commanding;
         name: root.command-name; options: root.command-options; focused-index: root.command-focus;
         clicked(index) => {

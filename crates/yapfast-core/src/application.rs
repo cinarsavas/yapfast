@@ -102,7 +102,7 @@ pub use server_settings::{
     SettingsText, SettingsToggle, StickerCard, StickerDraft, StickerInput, StickersPage,
     TransferAsk, WELCOME, WELCOME_STICKER, emoji_name,
 };
-pub use slash::{CommandDraft, CommandRow, OptionDraft};
+pub use slash::{CommandDraft, CommandRow, CommandSection, FREQUENTLY_USED, OptionDraft};
 pub use stickers::{FREQUENT_STICKERS, ServerStickers, StickerPicker, StickerPicture, StickerUse};
 pub use threads::{
     NewThread, THREAD_NAME_LIMIT, ThreadFrom, ThreadList, ThreadSearch, ThreadSections,
@@ -4351,6 +4351,9 @@ impl Application {
                 }
                 if let Some(reactions) = emojis.reactions {
                     known.reactions = place_search::rank_emojis(reactions, now);
+                }
+                if let Some(commands) = emojis.commands {
+                    self.state.app_commands.frequent = place_search::rank_emojis(commands, now);
                 }
             }
             Event::GifPicture { url, picture } => self.gif_picture_came(url, picture),

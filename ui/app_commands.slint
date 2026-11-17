@@ -10,8 +10,17 @@ import { Theme } from "theme.slint";
 /// its app's name and icon and the command's name ("config set" for a
 /// subcommand) and description; or a value an option may take, with a
 /// person's avatar for an icon and nothing for an app; or a message command
-/// in a message's "Apps", by its `id`.
-export struct CommandChoice { id: string, app: string, icon: image, name: string, description: string }
+/// in a message's "Apps", by its `id`. In the `/` picker with nothing typed,
+/// a row may start a section, "Frequently Used" or an app's, under a
+/// `heading`; `frequent` rows are in the first, and `section` is the one
+/// it's in. `top` is where the row, with its heading, starts in the list;
+/// see CommandList's heights.
+export struct CommandChoice { id: string, app: string, icon: image, name: string, description: string, heading: string, frequent: bool, section: int, top: length }
+
+/// A section of the `/` picker, as the rail beside it shows it: "Frequently
+/// Used", with a clock, or an app with its icon; the row it starts at and
+/// where that row is in the list.
+export struct CommandSection { name: string, icon: image, frequent: bool, row: int, top: length }
 
 /// An option of the command being written, as a pill in the composer: its
 /// name and description, what was entered, whether it's required, why it's
@@ -29,12 +38,41 @@ component CommandHeading inherits Text {
     height: 24px; vertical-alignment: center; overflow: elide;
 }
 
+// An app's icon, or a `/` for one without; a clock for "Frequently Used".
+component SectionIcon inherits Rectangle {
+    in property <image> icon;
+    in property <bool> frequent;
+    border-radius: self.width / 2; clip: true;
+    background: self.icon.width > 0 ? transparent : Theme.accent-soft;
+    if root.frequent: Image {
+        width: parent.width * 0.8; height: parent.height * 0.8;
+        source: @image-url("icons/clock.svg"); colorize: Theme.muted;
+    }
+    if !root.frequent && root.icon.width > 0: Image {
+        width: parent.width; height: parent.height; source: root.icon; image-fit: cover;
+    }
+    if !root.frequent && root.icon.width == 0: Text {
+        text: "/"; color: Theme.accent; font-size: parent.height * 0.5; font-weight: 700;
+    }
+}
+
 // The list over the composer: the `/` picker's commands, each with its app's
 // icon and name, or the values the focused option may take. Up and Down
-// choose, Tab or Enter or a click takes one, Escape closes it. Eight rows
-// show at once; the list scrolls to keep the chosen one in view.
+// choose, Tab or Enter or a click takes one, Escape closes it. It shows up
+// to 400px of rows; the list scrolls to keep the chosen one in view.
+//
+// With nothing typed after the `/`, as in Discord's picker, the commands
+// are in sections, each under a heading: "Frequently Used", then each app's.
+// A rail beside them has an icon for each section, the chosen row's lit; a
+// click scrolls its section to the top and chooses its first row. A row in
+// an app's section leaves the icon to its heading.
+//
+// Heights, which src/ui/app_commands.rs gives each row's `top` by: a
+// command's row is 52px, a value's 44px, and a heading 32px over its row.
 export component CommandList inherits CommandFrame {
     in property <[CommandChoice]> choices;
+    /// The picker's sections, for the rail; none when it lists no sections.
+    in property <[CommandSection]> sections;
     /// What it lists, or in place of rows, why there are none.
     in property <string> heading;
     /// The highlighted one.
@@ -42,61 +80,123 @@ export component CommandList inherits CommandFrame {
     /// The rows are commands, written with their `/`.
     in property <bool> commands;
     callback chosen(int);
-    property <length> row-height: 44px;
-    property <length> shown: min(root.choices.length, 8) * root.row-height;
-    height: 6px * 2 + 24px + root.shown;
+    /// A section in the rail was clicked: the row to choose.
+    callback highlighted(int);
+    property <length> row-height: root.commands ? 52px : 44px;
+    property <length> heading-height: 32px;
+    property <bool> sectioned: root.sections.length > 0;
+    property <bool> railed: root.sections.length > 1;
+    property <length> content-height: root.choices.length * root.row-height + root.sections.length * root.heading-height;
+    property <length> shown: min(root.content-height, 400px);
+    // The top heading says what's listed, unless the sections say it.
+    property <bool> titled: !root.sectioned;
+    height: 6px * 2 + (root.titled ? 24px : 0px) + root.shown;
+    // The section the chosen row is in, which the rail lights.
+    property <int> section-index: root.choice-index >= 0 && root.choice-index < root.choices.length ? root.choices[root.choice-index].section : -1;
     changed choice-index => {
-        if root.choice-index * root.row-height < -list.content-y {
-            list.content-y = -root.choice-index * root.row-height;
-        } else if (root.choice-index + 1) * root.row-height > -list.content-y + list.height {
-            list.content-y = list.height - (root.choice-index + 1) * root.row-height;
+        // The row with its heading, so a section's first shows its heading.
+        let top = root.choices[root.choice-index].top;
+        let bottom = top + root.row-height + (root.choices[root.choice-index].heading != "" ? root.heading-height : 0px);
+        if top < -list.content-y {
+            list.content-y = -top;
+        } else if bottom > -list.content-y + list.height {
+            list.content-y = list.height - bottom;
         }
     }
-    VerticalLayout {
-        padding: 6px; spacing: 0px;
-        HorizontalLayout { padding-left: 6px; padding-right: 6px; CommandHeading { text: root.heading; } }
-        list := Flickable {
-            height: root.shown;
-            content-height: root.choices.length * root.row-height;
-            for choice[index] in root.choices: Rectangle {
-                y: index * root.row-height; height: root.row-height; width: list.width;
-                border-radius: 6px;
-                background: index == root.choice-index ? Theme.active : pick.has-hover ? Theme.hover : transparent;
-                accessible-role: list-item;
-                accessible-label: (root.commands ? "/" : "") + choice.name + (choice.description != "" ? ", " + choice.description : "");
-                pick := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.chosen(index); }
+    HorizontalLayout {
+        padding: 6px; spacing: 6px;
+        if root.railed: Rectangle {
+            width: 44px;
+            rail := Flickable {
+                content-height: root.sections.length * 44px;
+                for section[index] in root.sections: Rectangle {
+                    y: index * 44px; height: 44px; width: rail.width;
+                    border-radius: 8px;
+                    background: index == root.section-index ? Theme.active : rail-pick.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: section.name;
+                    rail-pick := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            // Its heading at the top, as far as the list scrolls.
+                            list.content-y = max(list.height - root.content-height, -section.top);
+                            root.highlighted(section.row);
+                        }
+                    }
+                    SectionIcon {
+                        width: 30px; height: 30px;
+                        icon: section.icon; frequent: section.frequent;
+                    }
                 }
-                HorizontalLayout {
-                    padding-left: 8px; padding-right: 10px; spacing: 10px;
-                    if choice.icon.width > 0: VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 24px; height: 24px; border-radius: 12px; clip: true;
-                            Image { width: parent.width; height: parent.height; source: choice.icon; image-fit: cover; }
+            }
+            Rectangle { x: parent.width + 2px; width: 1px; background: Theme.line; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            if root.titled: HorizontalLayout { padding-left: 6px; padding-right: 6px; CommandHeading { text: root.heading; } }
+            list := Flickable {
+                height: root.shown;
+                content-height: root.content-height;
+                for choice[index] in root.choices: Rectangle {
+                    property <length> head: choice.heading != "" ? root.heading-height : 0px;
+                    y: choice.top; height: self.head + root.row-height; width: list.width;
+                    if choice.heading != "": HorizontalLayout {
+                        y: 0px; width: parent.width; height: root.heading-height;
+                        padding-left: 8px; padding-right: 8px; padding-top: 6px; spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            SectionIcon {
+                                width: 18px; height: 18px;
+                                icon: choice.icon; frequent: choice.frequent;
+                            }
                         }
-                    }
-                    if choice.icon.width == 0 && root.commands: VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 24px; height: 24px; border-radius: 12px; background: Theme.accent-soft;
-                            Text { text: "/"; color: Theme.accent; font-size: 13px; font-weight: 700; }
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: center; horizontal-stretch: 1; spacing: 0px;
                         Text {
-                            text: (root.commands ? "/" : "") + choice.name; overflow: elide;
-                            color: Theme.text; font-size: 14px; font-weight: 600;
-                        }
-                        if choice.description != "": Text {
-                            text: choice.description; overflow: elide; color: Theme.muted; font-size: 12px;
+                            text: choice.heading; vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
+                            color: Theme.muted; font-size: 13px; font-weight: 700;
                         }
                     }
-                    if choice.app != "": Text {
-                        text: choice.app; vertical-alignment: center; overflow: elide; max-width: 160px;
-                        color: Theme.muted; font-size: 12px; font-weight: 600;
+                    Rectangle {
+                        y: parent.head; width: parent.width; height: root.row-height;
+                        border-radius: 6px;
+                        background: index == root.choice-index ? Theme.active : pick.has-hover ? Theme.hover : transparent;
+                        accessible-role: list-item;
+                        accessible-label: (root.commands ? "/" : "") + choice.name + (choice.description != "" ? ", " + choice.description : "") + (choice.app != "" ? ", " + choice.app : "");
+                        pick := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.chosen(index); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px; padding-right: 10px; spacing: 12px;
+                            // An app's section's heading has its icon; elsewhere each row does.
+                            if choice.icon.width > 0 && (!root.sectioned || choice.frequent): VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 28px; height: 28px; border-radius: 14px; clip: true;
+                                    Image { width: parent.width; height: parent.height; source: choice.icon; image-fit: cover; }
+                                }
+                            }
+                            if choice.icon.width == 0 && root.commands && (!root.sectioned || choice.frequent): VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 28px; height: 28px; border-radius: 14px; background: Theme.accent-soft;
+                                    Text { text: "/"; color: Theme.accent; font-size: 14px; font-weight: 700; }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center; horizontal-stretch: 1; spacing: 2px;
+                                Text {
+                                    text: (root.commands ? "/" : "") + choice.name; overflow: elide;
+                                    color: Theme.text; font-size: root.commands ? 15px : 14px; font-weight: 600;
+                                }
+                                if choice.description != "": Text {
+                                    text: choice.description; overflow: elide; color: Theme.muted; font-size: root.commands ? 13px : 12px;
+                                }
+                            }
+                            if choice.app != "": Text {
+                                text: choice.app; vertical-alignment: center; overflow: elide; max-width: 160px;
+                                color: Theme.muted; font-size: 12px; font-weight: 600;
+                            }
+                        }
                     }
                 }
             }

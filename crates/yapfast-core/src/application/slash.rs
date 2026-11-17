@@ -18,6 +18,7 @@ use std::cell::OnceCell;
 
 use serde_json::{Value, json};
 
+use super::commands::{FREQUENT_COMMANDS, command_key, command_key_matches};
 use super::*;
 use crate::chat::CommandRun;
 
@@ -147,6 +148,31 @@ pub struct CommandRow {
     pub icon: Option<String>,
     pub name: String,
     pub description: String,
+    /// The heading of the section this row starts, when the picker lists
+    /// every command by section: "Frequently Used", then each app's name.
+    pub heading: Option<String>,
+    /// It's among the commands run most, at the top.
+    pub frequent: bool,
+}
+
+/// A section of the `/` picker, as the rail beside it shows it: "Frequently
+/// Used", or an app, with its icon, and the row it starts at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandSection {
+    pub name: String,
+    pub icon: Option<String>,
+    pub frequent: bool,
+    pub row: usize,
+}
+
+/// The heading of the picker's first section, the commands run most.
+pub const FREQUENTLY_USED: &str = "Frequently Used";
+
+/// A command the picker lists, and the section it starts, if any.
+struct Listed {
+    command: SlashCommand,
+    heading: Option<String>,
+    frequent: bool,
 }
 
 /// A value an option may take, from its choices, the app's autocomplete,
@@ -493,21 +519,110 @@ impl Application {
                     icon: suggestion.picture,
                     name: suggestion.name,
                     description: suggestion.detail,
+                    heading: None,
+                    frequent: false,
                 })
                 .collect();
         }
         let (Some(room), Some(query)) = (state.selected.as_deref(), state.slash_query()) else {
             return vec![];
         };
-        self.slash_commands(room, query)
+        self.picker_commands(room, query)
             .into_iter()
-            .map(|command| CommandRow {
-                app: command.app_name,
-                icon: command.app_icon,
-                name: command.name,
-                description: command.description,
+            .map(|listed| CommandRow {
+                app: listed.command.app_name,
+                icon: listed.command.app_icon,
+                name: listed.command.name,
+                description: listed.command.description,
+                heading: listed.heading,
+                frequent: listed.frequent,
             })
             .collect()
+    }
+
+    /// The sections of `rows`, [`Self::command_rows`]'s, for the rail
+    /// beside the picker: none unless it lists every command by section,
+    /// with nothing typed after the `/`.
+    pub fn command_sections(rows: &[CommandRow]) -> Vec<CommandSection> {
+        rows.iter()
+            .enumerate()
+            .filter_map(|(row, listed)| {
+                Some(CommandSection {
+                    name: listed.heading.clone()?,
+                    icon: if listed.frequent {
+                        None
+                    } else {
+                        listed.icon.clone()
+                    },
+                    frequent: listed.frequent,
+                    row,
+                })
+            })
+            .collect()
+    }
+
+    /// The commands the picker lists in `room` for `query`, in order. With
+    /// nothing typed, as Discord's picker has them: the ones run most first,
+    /// under "Frequently Used", then every command again under its app,
+    /// the apps in the index's order. Typed, the ones that match, as they
+    /// come.
+    fn picker_commands(&self, room: &str, query: &str) -> Vec<Listed> {
+        if !query.trim().is_empty() {
+            return self
+                .slash_commands(room, query)
+                .into_iter()
+                .map(|command| Listed {
+                    command,
+                    heading: None,
+                    frequent: false,
+                })
+                .collect();
+        }
+        let all = self.slash_commands(room, "");
+        let mut listed = Vec::with_capacity(all.len() + FREQUENT_COMMANDS);
+        // Run here first, as they're the newest uses, then Discord's ranking.
+        let commands = &self.state.app_commands;
+        let mut taken: Vec<usize> = Vec::new();
+        for key in commands.ran_here.iter().chain(&commands.frequent) {
+            if taken.len() == FREQUENT_COMMANDS {
+                break;
+            }
+            let found = all.iter().enumerate().position(|(at, command)| {
+                let first = !all[..at]
+                    .iter()
+                    .any(|before| before.command == command.command);
+                command_key_matches(key, &command.command, &command.path, first)
+            });
+            if let Some(at) = found.filter(|at| !taken.contains(at)) {
+                taken.push(at);
+            }
+        }
+        for (place, at) in taken.into_iter().enumerate() {
+            listed.push(Listed {
+                command: all[at].clone(),
+                heading: (place == 0).then(|| FREQUENTLY_USED.to_owned()),
+                frequent: true,
+            });
+        }
+        // Each app's commands together, the apps as they first come.
+        let mut apps: Vec<&str> = Vec::new();
+        for command in &all {
+            if !apps.contains(&command.app.as_str()) {
+                apps.push(&command.app);
+            }
+        }
+        for app in apps {
+            let mut first = true;
+            for command in all.iter().filter(|command| command.app == app) {
+                listed.push(Listed {
+                    command: command.clone(),
+                    heading: first.then(|| command.app_name.clone()),
+                    frequent: false,
+                });
+                first = false;
+            }
+        }
+        listed
     }
 
     /// The selected room's draft changed: opens or follows the `/` picker,
@@ -659,10 +774,10 @@ impl Application {
         ) else {
             return vec![];
         };
-        let Some(picked) = self.slash_commands(&room, &query).into_iter().nth(index) else {
+        let Some(picked) = self.picker_commands(&room, &query).into_iter().nth(index) else {
             return vec![];
         };
-        self.write_command(room, picked)
+        self.write_command(room, picked.command)
     }
 
     /// Starts writing `picked` in `room`'s composer, its options as pills.
@@ -950,6 +1065,12 @@ impl Application {
         let Some(command) = self.state.slash.command.take() else {
             return vec![];
         };
+        // Counted here at once, so it's among the frequent ones next time.
+        let key = command_key(text(&command.command, "id"), &command.path);
+        let ran = &mut self.state.app_commands.ran_here;
+        ran.retain(|kept| *kept != key);
+        ran.insert(0, key);
+        ran.truncate(FREQUENT_COMMANDS);
         self.state.drafts.insert(room.to_owned(), String::new());
         self.start_command(run, command.app_name, command.app_icon)
     }
