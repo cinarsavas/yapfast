@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# The fork's source for a release: upstream's release BASE (a tag such as
+# v0.4.1) with this branch's own commits, the ones upstream's main doesn't
+# have, put on top. `scripts/fork-prepare v0.4.1` leaves the result checked
+# out, detached. It stops if a commit no longer applies, which means upstream
+# changed the same lines: rebase this branch on upstream's main, fix it there
+# and push. See FORK.md.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+base=${1:?usage: scripts/fork-prepare TAG}
+upstream=https://github.com/yapfast/yapfast.git
+git fetch --quiet --no-tags "$upstream" main
+main=$(git rev-parse FETCH_HEAD)
+git fetch --quiet --no-tags "$upstream" "refs/tags/$base:refs/tags/$base"
+ours=$(git rev-list --reverse --no-merges "$main..HEAD")
+if [[ -z $ours ]]; then
+  echo "scripts/fork-prepare: this branch has no commits of its own over upstream's main" >&2
+  exit 1
+fi
+git -c advice.detachedHead=false checkout --quiet "$base"
+# A fixed author and date, so every job that runs this makes the same commits.
+export GIT_COMMITTER_NAME="fork-release" GIT_COMMITTER_EMAIL="fork-release@users.noreply.github.com"
+export GIT_COMMITTER_DATE="2000-01-01T00:00:00Z"
+for commit in $ours; do
+  if ! git cherry-pick --allow-empty --keep-redundant-commits "$commit" > /dev/null; then
+    git cherry-pick --abort || true
+    echo "scripts/fork-prepare: $(git log -1 --format='%h %s' "$commit") doesn't apply on $base" >&2
+    exit 1
+  fi
+done
+echo "Prepared $base with $(wc -w <<< "$ours") commit(s) of this fork: $(git rev-parse --short HEAD)"

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Run once, on your own machine: makes the fork's signing keys, puts their
+# public halves where the app reads them (packaging/keys), and gives the
+# signing key to GitHub as the FORK_SIGNING_KEY secret, which the Fork release
+# workflow signs each release's SHA256SUMS.txt with. The updater installs a
+# release only with that signature. The backup key stays in ~/.minisign, for
+# when the first is lost: keep a copy of it somewhere safe.
+#
+#   scripts/fork-keys            # then commit and push packaging/keys
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+repo=${FORK_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
+minisign() {
+  if type -P minisign > /dev/null; then command minisign "$@"
+  else nix --extra-experimental-features "nix-command flakes" shell nixpkgs#minisign -c minisign "$@"; fi
+}
+dir=$HOME/.minisign
+mkdir -p "$dir" && chmod 700 "$dir"
+for name in fork fork-backup; do
+  if [[ -e $dir/yapfast-$name.key ]]; then
+    echo "scripts/fork-keys: $dir/yapfast-$name.key exists; move it away to make new keys" >&2
+    exit 2
+  fi
+done
+# No password: the GitHub secret is what guards the signing key.
+minisign -G -W -p packaging/keys/stable.pub -s "$dir/yapfast-fork.key" -f
+minisign -G -W -p packaging/keys/stable-backup.pub -s "$dir/yapfast-fork-backup.key" -f
+gh secret set FORK_SIGNING_KEY --repo "$repo" < "$dir/yapfast-fork.key"
+echo
+echo "Keys made, and FORK_SIGNING_KEY set on $repo. Now:"
+echo "  git add packaging/keys && git commit -m 'chore: sign releases with this fork's keys' && git push"

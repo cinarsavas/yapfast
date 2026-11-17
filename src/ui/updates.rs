@@ -24,7 +24,7 @@ const EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
 /// The project's pages, which About's buttons open.
 const WEBSITE: &str = "https://yapfast.com";
-const GITHUB: &str = "https://github.com/yapfast/yapfast";
+const GITHUB: &str = "https://github.com/cinarsavas/yapfast";
 /// The address the website sends to the project's Discord server, as the README's badge does.
 const DISCORD: &str = "https://yapfast.com/discord-invite";
 

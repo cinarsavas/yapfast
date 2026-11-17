@@ -1,0 +1,193 @@
+# This fork's releases: each upstream release of Yapfast with the fork's own
+# commits on top, built, signed and published here, where the fork's builds
+# look for updates (src/update.rs). It looks every six hours and builds only
+# when upstream released something new or the fork's commits changed; Run
+# workflow builds now, and with "force" even when nothing changed. See FORK.md.
+name: Fork release
+
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if this upstream release and these commits were built already
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      base: ${{ steps.plan.outputs.base }}
+      version: ${{ steps.plan.outputs.version }}
+      marker: ${{ steps.plan.outputs.marker }}
+      branch: ${{ steps.plan.outputs.branch }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          # Upstream's latest stable release, which GitHub marks Latest.
+          base=$(gh release view --repo yapfast/yapfast --json tagName --jq .tagName)
+          git fetch --quiet --no-tags https://github.com/yapfast/yapfast.git main
+          # What the fork adds, as a fingerprint of its commits' changes.
+          patches=$(git rev-list --reverse --no-merges FETCH_HEAD..HEAD | xargs -r git show | git patch-id --stable | cut -c1-40 | sha256sum | cut -c1-12)
+          marker="fork-release base=$base patches=$patches"
+          built=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].body // ""' | grep -cF "$marker" || true)
+          build=true
+          if [ "$built" != 0 ] && [ "$FORCE" != true ]; then
+            build=false
+            echo "Already released: $marker"
+          fi
+          # Fails here, before any build, when the fork's commits don't apply.
+          if [ "$build" = true ]; then
+            scripts/fork-prepare "$base"
+          fi
+          {
+            echo "build=$build"
+            echo "base=$base"
+            # Upstream's version with this run's number after it: 0.4.1-picker.12.
+            echo "version=${base#v}-picker.$GITHUB_RUN_NUMBER"
+            echo "marker=$marker"
+            echo "branch=$GITHUB_REF_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: scripts/fork-prepare "${{ needs.plan.outputs.base }}"
+      - uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ github.token }}
+      # Skia built for Windows, kept as upstream's Nightly keeps it.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/cargo-xwin
+            .local/windows/skia-static-production/build.json
+            .local/windows/skia-static-production/prepared
+          key: windows-skia-${{ hashFiles('nix/flake.lock', 'nix/prepare-windows-skia.py', 'nix/prepare-skia-native.py', 'nix/skia-windows-builder/**') }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: scripts/set-version "${{ needs.plan.outputs.version }}"
+      # Wine doesn't start on the runner, so the installer is the next job's.
+      - run: nix develop path:./nix#windows --command scripts/build-windows discord --no-installer
+        env:
+          YAPFAST_SKIA_JOBS: "4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: target/dist/discord/Yapfast-*
+          if-no-files-found: error
+          compression-level: 0
+
+  installer:
+    needs: [plan, windows]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - shell: bash
+        run: scripts/fork-prepare "${{ needs.plan.outputs.base }}"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+      # The Inno Setup scripts/package-windows.py pins, run natively, with the
+      # definitions it passes.
+      - name: Make the installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $url = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_0/innosetup-7.1.0-x64.exe"
+          $sha = "0362a383ed217d4c4239b5933866dd96d3eb2102737da92f80f6057a4b40df2f"
+          Invoke-WebRequest $url -OutFile innosetup.exe
+          if ((Get-FileHash innosetup.exe -Algorithm SHA256).Hash.ToLower() -ne $sha) { throw "Inno Setup doesn't match its pinned SHA-256" }
+          Start-Process -Wait -FilePath .\innosetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER','/NORESTART','/DIR=C:\InnoSetup','/NOICONS'
+          if (-not (Test-Path C:\InnoSetup\ISCC.exe)) { throw "Inno Setup didn't install" }
+          Expand-Archive "dist\Yapfast-$env:VERSION-windows-x64.zip" -DestinationPath package
+          $source = (Resolve-Path "package\Yapfast-$env:VERSION-windows-x64").Path
+          $number = $env:VERSION.Split('-')[0]
+          $license = (Resolve-Path LICENSE).Path
+          $output = (Resolve-Path dist).Path
+          & C:\InnoSetup\ISCC.exe /Q "/DAppVersion=$env:VERSION" "/DVersionNumber=$number" "/DSourceDir=$source" "/DLicenseFile=$license" "/O$output" packaging\windows\yapfast.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: dist/Yapfast-*-windows-x64-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: [plan, windows, installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      BASE: ${{ needs.plan.outputs.base }}
+      MARKER: ${{ needs.plan.outputs.marker }}
+      BRANCH: ${{ needs.plan.outputs.branch }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: packaging/keys
+      - run: sudo apt-get install -y --no-install-recommends minisign
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Sign and publish
+        env:
+          FORK_SIGNING_KEY: ${{ secrets.FORK_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir release
+          mv dist/windows/Yapfast-* dist/installer/Yapfast-* release/
+          (cd release && sha256sum Yapfast-* > SHA256SUMS.txt)
+          # The updater installs a release only with this signature, naming
+          # its tag; scripts/fork-keys made the key and put its public half
+          # in packaging/keys/stable.pub.
+          key="$RUNNER_TEMP/fork.key"
+          (umask 077 && printf '%s\n' "${FORK_SIGNING_KEY:?no FORK_SIGNING_KEY secret: run scripts/fork-keys}" > "$key")
+          comment="yapfast v$VERSION SHA256SUMS.txt"
+          minisign -S -W -s "$key" -m release/SHA256SUMS.txt -t "$comment" -c "Yapfast v$VERSION"
+          rm "$key"
+          test "$(minisign -V -p packaging/keys/stable.pub -m release/SHA256SUMS.txt -Q)" = "$comment"
+          {
+            echo "Yapfast $BASE with this fork's changes on top: a Discord-style \`/\` picker with Frequently Used, each app's commands in their own section and a rail of app icons."
+            echo
+            echo "Install it with the setup file once. Afterwards it updates itself from this repository: Settings → About → Check for updates."
+            echo
+            echo "What's new upstream in $BASE: https://github.com/yapfast/yapfast/releases/tag/$BASE"
+            echo
+            echo "<!-- $MARKER -->"
+          } > notes.md
+          gh release create "v$VERSION" release/* --target "$BRANCH" --title "Yapfast $VERSION" --notes-file notes.md
