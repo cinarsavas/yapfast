@@ -1,0 +1,38 @@
+// The tweaks ported from Equicord's plugins. src/ui/plugins.rs fills the
+// rows and the switches the rest of the interface reads, and answers
+// `toggled`.
+
+/// A plugin on Settings → Plugins: its Equicord name, what it does, and
+/// whether it's on. `note` says where a built-in one lives.
+export struct PluginRow { id: string, name: string, description: string, on: bool, note: string }
+
+export global Plugins {
+    /// Those with a switch.
+    in property <[PluginRow]> toggles;
+    /// Those Yapfast does anyway, or has a setting of its own for.
+    in property <[PluginRow]> built-in;
+    /// Those not ported yet, by name.
+    in property <string> missing;
+    /// FullVCPFP: a call's tile shows the person's whole picture, not a
+    /// small circle in its middle.
+    in property <bool> full-vc-pfp;
+    /// CallTimer: the voice dock shows how long the call has lasted.
+    in property <bool> call-timer: true;
+    /// VolumeBooster: the highest a person's or a stream's slider goes.
+    in property <int> volume-maximum: 200;
+    callback toggled(string, bool);
+    /// Themes: whether it's on, the CSS themes found in the themes folder
+    /// (`note` says how many colours one sets, or what went wrong), and
+    /// where that folder is.
+    in property <bool> themes-on;
+    in property <[PluginRow]> themes;
+    in property <string> themes-folder;
+    callback theme-toggled(string, bool);
+    /// The picture a CSS theme puts behind the window, and the colour laid
+    /// over it to darken or tint it.
+    in property <image> backdrop;
+    in property <bool> backdrop-shown;
+    in property <color> backdrop-shade: transparent;
+    callback reload-themes();
+    callback open-themes();
+}

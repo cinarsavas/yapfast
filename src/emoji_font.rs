@@ -73,3 +73,23 @@ pub fn register_blob(family: &str, font: fontique::Blob<u8>) -> bool {
     }
     true
 }
+
+/// Registers a font a theme brings under `family`, leaving which fonts
+/// stand for the generic families as they are.
+pub fn register_family(family: &str, font: Vec<u8>) -> bool {
+    let mut collection = shared_collection();
+    !collection
+        .register_fonts(
+            fontique::Blob::new(Arc::new(font)),
+            Some(fontique::FontInfoOverride {
+                family_name: Some(family),
+                ..Default::default()
+            }),
+        )
+        .is_empty()
+}
+
+/// Whether a font family is installed or registered.
+pub fn has_family(family: &str) -> bool {
+    shared_collection().family_id(family).is_some()
+}

@@ -10,6 +10,7 @@ import { ChannelRow } from "rail.slint";
 import { Soundboard, SoundRow } from "voice.slint";
 import { BuildInfo, Updates, UpdateStatus } from "yapfast/build-info.slint";
 import { NewTag, NewTags } from "yapfast/new-tags.slint";
+import { Plugins, PluginRow } from "yapfast/plugins.slint";
 
 // Settings: a section's title, a group's heading, a switch with what it does, and
 // a row of exclusive choices with the current one raised.
@@ -365,7 +366,7 @@ export component SettingsCard inherits Rectangle {
 export component SettingsScreen inherits Rectangle {
     /// The section showing: 0 account, 1 voice and video, 2 messages,
     /// 3 notifications, 4 Discord, 5 sounds, 6 advanced, 7 appearance,
-    /// 8 game activity, 9 about, 10 keybinds.
+    /// 8 game activity, 9 about, 10 keybinds, 11 plugins.
     in-out property <int> settings-section;
     in property <bool> discord-build;
     in property <bool> preview;
@@ -391,6 +392,7 @@ export component SettingsScreen inherits Rectangle {
         { text: "Sounds", icon: @image-url("icons/volume-2.svg"), id: 5 },
         { text: "Discord", icon: @image-url("icons/discord.svg"), id: 4 },
         { text: "Game activity", icon: @image-url("icons/play.svg"), id: 8 },
+        { text: "Plugins", icon: @image-url("icons/brush.svg"), id: 11 },
         { text: "Advanced", icon: @image-url("icons/settings.svg"), id: 6 },
         { text: "About", icon: @image-url("icons/help-circle.svg"), id: 9 },
     ];
@@ -416,7 +418,8 @@ export component SettingsScreen inherits Rectangle {
                 : root.settings-section == 2 ? "Messages" : root.settings-section == 3 ? "Notifications"
                 : root.settings-section == 4 ? "Discord" : root.settings-section == 5 ? "Sounds"
                 : root.settings-section == 6 ? "Advanced" : root.settings-section == 7 ? "Appearance"
-                : root.settings-section == 9 ? "About" : root.settings-section == 10 ? "Keybinds" : "Game Activity";
+                : root.settings-section == 9 ? "About" : root.settings-section == 10 ? "Keybinds"
+                : root.settings-section == 11 ? "Plugins" : "Game Activity";
             account-name: root.account-name; account-initial: root.account-initial;
             account-tint: root.account-tint; account-picture: root.account-picture;
             with-discord: root.discord-build && !root.preview;
@@ -1793,5 +1796,58 @@ export component DiscordSettings inherits VerticalLayout {
                 clicked => { root.blocked-shown += 5; }
             }
         }
+    }
+}
+
+// Settings: the tweaks ported from Equicord's plugins, each with a switch;
+// then those Yapfast does anyway, and those not ported yet.
+export component PluginSettings inherits VerticalLayout {
+    spacing: 16px;
+    SettingsTitle { text: "Plugins"; }
+    Label { text: "Tweaks ported from Equicord. Each takes effect from the next message, picture or call it touches."; }
+    for plugin in Plugins.toggles: SettingsSwitch {
+        text: plugin.name;
+        description: plugin.description;
+        checked: plugin.on;
+        controlled: true;
+        toggled(on) => { Plugins.toggled(plugin.id, on); }
+    }
+    if Plugins.themes-on: VerticalLayout {
+        spacing: 12px;
+        Rectangle { height: 1px; background: Theme.line; }
+        HorizontalLayout {
+            spacing: 8px;
+            SettingsHeading { text: "THEMES"; vertical-alignment: center; horizontal-stretch: 1; }
+            ActionButton { text: "Open Themes Folder"; clicked => { Plugins.open-themes(); } }
+            ActionButton { text: "Reload"; icon: @image-url("icons/refresh-cw.svg"); clicked => { Plugins.reload-themes(); } }
+        }
+        Label {
+            text: Plugins.themes.length == 0
+                ? "Put Equicord, Vencord or BetterDiscord .css themes in " + Plugins.themes-folder + ", then press Reload. A theme that only @imports another from the web works too."
+                : "Their colours go over your theme from Appearance, the last one on winning where two set the same colour.";
+        }
+        for theme in Plugins.themes: SettingsSwitch {
+            text: theme.name;
+            description: theme.note != "" ? (theme.description != "" ? theme.description + " · " : "") + theme.note : theme.description;
+            checked: theme.on;
+            controlled: true;
+            toggled(on) => { Plugins.theme-toggled(theme.id, on); }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.line; }
+    SettingsHeading { text: "BUILT INTO YAPFAST"; }
+    for plugin in Plugins.built-in: VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: plugin.name; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+            Text { text: plugin.note; color: Theme.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        }
+        Label { text: plugin.description; }
+    }
+    if Plugins.missing != "": VerticalLayout {
+        spacing: 8px;
+        SettingsHeading { text: "NOT PORTED YET"; }
+        Label { text: Plugins.missing; }
     }
 }

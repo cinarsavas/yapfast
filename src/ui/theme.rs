@@ -794,6 +794,42 @@ thread_local! {
     /// name, links and time.
     static TEXT: Cell<u32> = const { Cell::new(0xf2f3f5) };
     static MUTED: Cell<u32> = const { Cell::new(0x949ba4) };
+    /// The colours the Themes plugin's CSS themes lay over whichever theme
+    /// shows, by their place in [`Theme::colour`]; empty without any.
+    static OVERLAY: std::cell::RefCell<Vec<(usize, Color)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Whether a picture shows behind the window, so the overlay's
+    /// see-through colours stay see-through rather than mixing.
+    static SEE_THROUGH: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Lays `colours`, by name as `ui/theme.slint` has them, over every theme
+/// shown from now on; names Yapfast doesn't know are left out. With
+/// `see_through`, a picture shows behind the window, and see-through
+/// colours let it show. Nothing changes on screen until a theme is applied
+/// again.
+pub fn set_overlay(colours: &[(String, Color)], see_through: bool) {
+    SEE_THROUGH.set(see_through);
+    let overlay = colours
+        .iter()
+        .filter_map(|(name, colour)| Some((token_index(name)?, *colour)))
+        .collect();
+    OVERLAY.with_borrow_mut(|shown| *shown = overlay);
+}
+
+/// `over` drawn on `under`: a colour a CSS theme gives with transparency,
+/// for a background meant to show a picture through, mixes with the colour
+/// it replaces, since Yapfast has nothing behind it to show.
+fn over(over: Color, under: Color) -> Color {
+    let alpha = f32::from(over.alpha()) / 255.0;
+    let mix = |top: u8, bottom: u8| {
+        (f32::from(top) * alpha + f32::from(bottom) * (1.0 - alpha)).round() as u8
+    };
+    Color::from_argb_u8(
+        under.alpha(),
+        mix(over.red(), under.red()),
+        mix(over.green(), under.green()),
+        mix(over.blue(), under.blue()),
+    )
 }
 
 pub fn mention_color() -> u32 {
@@ -812,18 +848,34 @@ impl Theme {
     /// Shows the window in these colours. Returns whether colours that rows
     /// carry in their markup change, as rows built before have the old ones.
     pub fn apply(&self, window: &YapfastWindow) -> bool {
-        self.set(&window.global::<yapfast_ui::Theme>());
+        let mut shown = *self;
+        OVERLAY.with_borrow(|overlay| {
+            for &(index, colour) in overlay {
+                if let Some(slot) = shown.colour_mut(index) {
+                    // A colour meant to be see-through, as a soft accent
+                    // is, stays so; an opaque one takes a CSS theme's
+                    // transparency as a mix.
+                    *slot = if colour.alpha() == 0xff || slot.alpha() != 0xff || SEE_THROUGH.get() {
+                        colour
+                    } else {
+                        over(colour, *slot)
+                    };
+                }
+            }
+        });
+        let this = &shown;
+        this.set(&window.global::<yapfast_ui::Theme>());
         let rgb = |colour: Color| colour.as_argb_encoded() & 0xff_ffff;
         // Bonfire draws a mention's text as Discord's dark theme does, a light
         // blurple; the other themes use their link colour.
-        let mention_colour = if self.dark && rgb(self.link) == rgb(BONFIRE.link) {
+        let mention_colour = if this.dark && rgb(this.link) == rgb(BONFIRE.link) {
             0xc9cdfb
         } else {
-            rgb(self.link)
+            rgb(this.link)
         };
         let mention = MENTION.replace(mention_colour) != mention_colour;
-        let text = TEXT.replace(rgb(self.text)) != rgb(self.text);
-        let muted = MUTED.replace(rgb(self.muted)) != rgb(self.muted);
+        let text = TEXT.replace(rgb(this.text)) != rgb(this.text);
+        let muted = MUTED.replace(rgb(this.muted)) != rgb(this.muted);
         mention || text || muted
     }
 }

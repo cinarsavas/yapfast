@@ -20,6 +20,20 @@ use tokio::sync::watch;
 /// Twice as loud, as Discord allows.
 pub const MAX: f32 = 2.0;
 
+/// Eight times as loud, 400% on the slider, as the VolumeBooster plugin
+/// allows for people and streams.
+pub const BOOSTED_MAX: f32 = 8.0;
+
+/// The loudest a person or a stream may be set: [`BOOSTED_MAX`] with
+/// VolumeBooster, otherwise [`MAX`].
+pub fn person_max() -> f32 {
+    if crate::plugins::enabled(crate::plugins::Plugin::VolumeBooster) {
+        BOOSTED_MAX
+    } else {
+        MAX
+    }
+}
+
 /// The gain of a slider at `value`, from 0 to 200, as Discord's volume
 /// sliders map it: below 100 on a power curve, `(value / 100)^2.8`, so 50 is
 /// about -17 dB; above it 6 dB more for each 100, so 200 is about twice as
@@ -83,7 +97,7 @@ fn volumes(kind: Kind) -> &'static RwLock<HashMap<String, f32>> {
 
 /// Sets how loud `person` sounds; the default gain forgets the choice.
 pub fn set(kind: Kind, person: &str, volume: f32) {
-    let volume = volume.clamp(0.0, MAX);
+    let volume = volume.clamp(0.0, person_max());
     {
         let mut volumes = volumes(kind).write().unwrap();
         if (volume - kind.default_gain()).abs() < f32::EPSILON {

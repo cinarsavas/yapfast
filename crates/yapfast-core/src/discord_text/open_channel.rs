@@ -1446,10 +1446,23 @@ impl OpenChannel {
         index: usize,
     ) {
         let room = self.room.clone();
-        let Some(url) = self
-            .attachment(&item, index)
-            .and_then(|attachment| attachment.view_url.clone())
-        else {
+        // FixImagesQuality opens a still picture sent as a file as it was
+        // sent, not Discord's scaled copy; GIFs, animated WebPs and embeds'
+        // pictures keep the copy, which animates and comes through its proxy.
+        let original = crate::plugins::enabled(crate::plugins::Plugin::FixImagesQuality);
+        let Some(url) = self.attachment(&item, index).and_then(|attachment| {
+            let view = attachment.view_url.clone()?;
+            let still = [".png", ".jpg", ".jpeg"]
+                .iter()
+                .any(|extension| attachment.name.to_ascii_lowercase().ends_with(extension));
+            Some(
+                if original && attachment.image && attachment.shown == Shown::Message && still {
+                    attachment.url.to_string()
+                } else {
+                    view
+                },
+            )
+        }) else {
             let _ = done.send(Done::Image {
                 room,
                 item,
@@ -1667,7 +1680,21 @@ impl OpenChannel {
         let author = name(&message.author_id, &message.author);
         let marks = server.map(|server| &*server.marks);
         let server = server.map(|server| &*server.server);
-        let (body, mentions) = rendered(discord, server, &message.content);
+        let content = logged_content(message);
+        let (body, mentions) = rendered(discord, server, &content);
+        // BlurNSFW covers pictures in an age-restricted channel, or a
+        // thread in one, as spoilers until clicked.
+        let blur = crate::plugins::enabled(crate::plugins::Plugin::BlurNsfw)
+            && server.is_some_and(|server| {
+                server.channel(&self.channel).is_some_and(|channel| {
+                    channel.nsfw
+                        || channel
+                            .parent
+                            .as_deref()
+                            .and_then(|parent| server.channel(parent))
+                            .is_some_and(|parent| parent.nsfw)
+                })
+            });
         let body = match &message.system {
             Some(system) => system_body(&author, system),
             None => body,
@@ -1715,7 +1742,7 @@ impl OpenChannel {
                         Shown::Sticker => Placement::Sticker,
                         Shown::Component(slot) => Placement::Component(slot),
                     },
-                    spoiler: attachment.spoiler,
+                    spoiler: attachment.spoiler || (blur && attachment.preview_url.is_some()),
                     video: attachment.video_url.is_some(),
                     gif: super::gifs::favorite_gif(attachment),
                     url: Some(
@@ -1805,7 +1832,7 @@ impl OpenChannel {
             timestamp,
             own,
             edited: message.edited,
-            deleted: false,
+            deleted: message.logged_deleted,
             blocked: snapshot.blocked.contains(&message.author_id),
             mentions_me: message.names_me(me, marks),
             replies_to_me: message.replies_to(me),
@@ -1947,6 +1974,28 @@ impl Rendering {
     }
 }
 
+/// A message's text as the timeline shows it: with MessageLogger, what it
+/// said before each edit as subtext above it, and a note under it once it's
+/// deleted. Borrowed unless there's one of those.
+fn logged_content(message: &Message) -> std::borrow::Cow<'_, str> {
+    if message.logged_edits.is_empty() && !message.logged_deleted {
+        return std::borrow::Cow::Borrowed(&message.content);
+    }
+    let mut content = String::new();
+    for before in &message.logged_edits {
+        // Subtext is a line of its own, so an earlier text keeps to one.
+        let line = before.split_whitespace().collect::<Vec<_>>().join(" ");
+        content.push_str("-# ");
+        content.push_str(&line);
+        content.push_str(" (edited)\n");
+    }
+    content.push_str(&message.content);
+    if message.logged_deleted {
+        content.push_str("\n-# (deleted)");
+    }
+    std::borrow::Cow::Owned(content)
+}
+
 /// The name a file goes to Discord under. Discord marks a spoiler by its name
 /// starting `SPOILER_`, as its own client sends one.
 pub(super) fn upload_name(name: &str, spoiler: bool) -> String {
@@ -1977,10 +2026,23 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
                 Some(poll) if !poll.counted => known.poll.take(),
                 poll => poll.clone(),
             };
+            // MessageLogger keeps what it said before an edit to its text;
+            // an update that only brings embeds or a poll's count isn't one.
+            let mut logged_edits = std::mem::take(&mut known.logged_edits);
+            if crate::plugins::enabled(crate::plugins::Plugin::MessageLogger)
+                && known.system.is_none()
+                && !known.content.is_empty()
+                && known.content != message.content
+            {
+                logged_edits.push(std::mem::take(&mut known.content));
+            }
+            let logged_deleted = known.logged_deleted;
             *known = Message {
                 reactions,
                 poll,
                 reply,
+                logged_edits,
+                logged_deleted,
                 ..message.clone()
             };
             Some(message.order())
@@ -2001,6 +2063,18 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
             id: message,
         } if id == channel => {
             let order = message.parse().unwrap_or_default();
+            // MessageLogger keeps it, marked, rather than letting it go.
+            // An app's answer only this account saw goes as it would.
+            if crate::plugins::enabled(crate::plugins::Plugin::MessageLogger)
+                && let Some(known) = messages.get_mut(&order)
+                && !known.ephemeral
+            {
+                if known.logged_deleted {
+                    return None;
+                }
+                known.logged_deleted = true;
+                return Some(order);
+            }
             messages.remove(&order).map(|_| order)
         }
         Live::Reaction {
@@ -2028,5 +2102,32 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
             Some(order)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod logged_tests {
+    use super::*;
+
+    #[test]
+    fn logged_content_shows_earlier_text_and_deletion() {
+        let plain = Message {
+            content: "now".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            logged_content(&plain),
+            std::borrow::Cow::Borrowed("now")
+        ));
+        let logged = Message {
+            content: "now".into(),
+            logged_edits: vec!["first\nlines".into()],
+            logged_deleted: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            logged_content(&logged),
+            "-# first lines (edited)\nnow\n-# (deleted)"
+        );
     }
 }

@@ -195,6 +195,14 @@ pub struct Message {
     /// What a voice message's recording, its first attachment, sounds like.
     #[serde(default)]
     pub voice: Option<VoiceMessage>,
+    /// Deleted on Discord but kept, as the MessageLogger plugin keeps
+    /// messages; never from Discord itself.
+    #[serde(default)]
+    pub logged_deleted: bool,
+    /// What it said before each edit, the oldest first, as the
+    /// MessageLogger plugin keeps it.
+    #[serde(default)]
+    pub logged_edits: Vec<String>,
 }
 
 /// The interaction an app's message answers, from its
@@ -961,6 +969,8 @@ pub fn parse(value: &Value) -> Option<Message> {
         ephemeral: value["flags"].as_u64().unwrap_or_default() & EPHEMERAL != 0,
         loading: value["flags"].as_u64().unwrap_or_default() & LOADING != 0,
         voice: VoiceMessage::of(shown),
+        logged_deleted: false,
+        logged_edits: Vec::new(),
     })
 }
 

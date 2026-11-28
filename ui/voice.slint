@@ -1,6 +1,7 @@
 import { ScrollView, ListView } from "scrollview.slint";
 import { Theme, Middle, Label, Tip, Popup } from "theme.slint";
 import { ActionButton, IconButton, Avatar, CallButton, VolumeSlider, MenuItem } from "controls.slint";
+import { Plugins } from "yapfast/plugins.slint";
 import { EmojiCell, EmojiFace } from "messages.slint";
 
 export struct PersonRow {
@@ -408,7 +409,7 @@ export component VoiceDock inherits Rectangle {
                     status-row := HorizontalLayout {
                         spacing: 6px;
                         Text { text: root.voice-status; color: root.voice-color; font-size: 15px; font-weight: 700; overflow: elide; }
-                        if root.voice-time != "": Text {
+                        if root.voice-time != "" && Plugins.call-timer: Text {
                             text: root.voice-time; color: Theme.muted; font-size: 13px; vertical-alignment: center;
                             accessible-label: "Call time " + root.voice-time;
                         }
@@ -962,7 +963,22 @@ export component ParticipantGrid inherits Flickable {
         full-screen(on) => { root.full-screen(on); }
         if tile.filmed: Image { width: tile.width; height: tile.height; source: tile.frame; image-fit: contain; }
         if tile.watched: StreamPicture { frame: root.watch-frame; status: root.watch-status; }
-        if !tile.filmed && !tile.watched: Avatar {
+        // FullVCPFP: the person's picture fills the tile, as a camera would.
+        property <bool> whole-picture: Plugins.full-vc-pfp && person.picture.width > 0;
+        // The picture as a square the tile's height, centred, on a dimmed,
+        // stretched copy of itself, as Equicord's FullVCPFP draws it.
+        if !tile.filmed && !tile.watched && tile.whole-picture: Rectangle {
+            width: tile.width; height: tile.height;
+            opacity: person.connected ? 1 : 0.5;
+            Image { width: parent.width; height: parent.height; source: person.picture; image-fit: cover; }
+            Rectangle { background: #000000b3; }
+            Image {
+                width: min(parent.width, parent.height); height: self.width;
+                source: person.picture; image-fit: cover;
+                accessible-role: image; accessible-label: person.name;
+            }
+        }
+        if !tile.filmed && !tile.watched && !tile.whole-picture: Avatar {
             size: min(80px, parent.height * 0.45); initial: person.initial; tint: person.tint; picture: person.picture;
             x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2 - 8px;
             opacity: person.connected ? 1 : 0.5;
@@ -1417,12 +1433,14 @@ export component VolumeMenu inherits Rectangle {
         Text { text: root.volume-name; color: Theme.text; font-size: 15px; font-weight: 700; overflow: elide; }
         VolumeSlider {
             label: "User volume";
+            maximum: Plugins.volume-maximum;
             value <=> root.voice-volume;
             changed(volume) => { root.volume-changed(root.volume-person, false, volume, false); }
             committed(volume) => { root.volume-changed(root.volume-person, false, volume, true); }
         }
         if root.volume-live: VolumeSlider {
             label: "Stream volume";
+            maximum: Plugins.volume-maximum;
             value <=> root.stream-volume;
             changed(volume) => { root.volume-changed(root.volume-person, true, volume, false); }
             committed(volume) => { root.volume-changed(root.volume-person, true, volume, true); }

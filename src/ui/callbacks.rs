@@ -554,6 +554,7 @@ pub(super) fn bind_callbacks(window: &YapfastWindow, adapter: &Rc<RefCell<Adapte
     super::gifs::bind(window, adapter);
     super::updates::bind(window, adapter);
     super::new_tags::bind(window, adapter);
+    super::plugins::bind(window, adapter);
     super::stickers::bind(window, adapter);
     {
         let state = adapter.clone();
@@ -2314,6 +2315,8 @@ pub(super) fn bind_callbacks(window: &YapfastWindow, adapter: &Rc<RefCell<Adapte
         layout.multiple_windows = window.get_multiple_windows();
         layout.developer_mode = window.get_developer_mode();
         adapter.layout.write(&adapter.root);
+        // ClearURLs on the Plugins page is the switch just saved.
+        super::plugins::show(&window, &adapter.layout.plugins);
         adapter.watch_keybinds(&window);
         let start = window.get_start_on_sign_in();
         if AUTOSTART.get() && start != autostart::enabled() {

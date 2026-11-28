@@ -58,6 +58,8 @@ mod name_style;
 mod new_tags;
 mod pictures;
 mod placement;
+mod css_themes;
+mod plugins;
 mod polls;
 mod profile;
 mod refresh;
@@ -1312,6 +1314,11 @@ struct Layout {
     /// come.
     volumes: std::collections::BTreeMap<String, f32>,
     stream_volumes: std::collections::BTreeMap<String, f32>,
+    /// The switches on Settings → Plugins, by Equicord name; each is on
+    /// unless turned off. See [`plugins`].
+    plugins: std::collections::BTreeMap<String, bool>,
+    /// The CSS themes switched on, by file name in the themes folder.
+    css_themes: std::collections::BTreeSet<String>,
     /// Those muted for this account alone, from their menu in a call.
     muted_people: std::collections::BTreeSet<String>,
     /// Those whose soundboard sounds this account doesn't hear, from the
@@ -1688,6 +1695,7 @@ impl Layout {
         window.set_microphone_volume(self.microphone_volume.unwrap_or(100).into());
         window.set_speaker_volume(self.speaker_volume.unwrap_or(100).into());
         play_call_volumes(window);
+        self.apply_plugins(window);
         for (person, volume) in &self.volumes {
             yapfast_core::volume::set(yapfast_core::volume::Kind::Voice, person, *volume);
         }
