@@ -87,7 +87,7 @@ form, so installed copies still update to it:
 
 4. Push this branch, then on GitHub draft a release: tag
    `v0.4.1-picker.2` on `picker-sections`, title `Yapfast 0.4.1-picker.2`,
-   the text of `target/release/0.4.1-picker.2/notes.md`, and every other
+   the text of `target/fork-release/0.4.1-picker.2/notes.md`, and every other
    file in that folder attached.
 
 `notes.md` ends with the marker the workflow checks, so once Actions runs

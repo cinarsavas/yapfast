@@ -11,7 +11,7 @@ $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $dist = Resolve-Path "target\dist\discord"
 $zip = Join-Path $dist "Yapfast-$Version-windows-x64.zip"
-if (-not (Test-Path $zip)) { throw "No $zip: run scripts/fork-build $Version first" }
+if (-not (Test-Path $zip)) { throw "No ${zip}: run scripts/fork-build $Version first" }
 
 $iscc = Join-Path $env:LOCALAPPDATA "Programs\InnoSetup7\ISCC.exe"
 if (-not (Test-Path $iscc)) {

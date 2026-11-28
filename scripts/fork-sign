@@ -4,7 +4,7 @@
 # SHA256SUMS.txt over its files, signs it with the fork's key from
 # scripts/fork-keys (~/.minisign/yapfast-fork.key), checks the signature
 # against packaging/keys/stable.pub, and writes the release notes. Everything
-# to upload ends up in target/release/VERSION.
+# to upload ends up in target/fork-release/VERSION.
 #
 #   scripts/fork-sign 0.4.1-picker.2
 set -euo pipefail
@@ -20,7 +20,7 @@ minisign() {
   else nix --extra-experimental-features "nix-command flakes" shell nixpkgs#minisign -c minisign "$@"; fi
 }
 dist=target/dist/discord
-out=target/release/$version
+out=target/fork-release/$version
 rm -rf "$out" && mkdir -p "$out"
 for kind in windows-x64.zip windows-x64-setup.exe source.zip; do
   file=$dist/Yapfast-$version-$kind
