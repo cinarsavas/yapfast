@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Signs a release made by hand with scripts/fork-build and
+# scripts/fork-installer.ps1, as the Fork release workflow would: writes
+# SHA256SUMS.txt over its files, signs it with the fork's key from
+# scripts/fork-keys (~/.minisign/yapfast-fork.key), checks the signature
+# against packaging/keys/stable.pub, and writes the release notes. Everything
+# to upload ends up in target/release/VERSION.
+#
+#   scripts/fork-sign 0.4.1-picker.2
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+version=${1:?usage: scripts/fork-sign VERSION}
+key=${FORK_KEY:-$HOME/.minisign/yapfast-fork.key}
+if [[ ! -r $key ]]; then
+  echo "scripts/fork-sign: no signing key at $key. Use the one scripts/fork-keys made (FORK_KEY=path), or the app won't install this release." >&2
+  exit 2
+fi
+minisign() {
+  if type -P minisign > /dev/null; then command minisign "$@"
+  else nix --extra-experimental-features "nix-command flakes" shell nixpkgs#minisign -c minisign "$@"; fi
+}
+dist=target/dist/discord
+out=target/release/$version
+rm -rf "$out" && mkdir -p "$out"
+for kind in windows-x64.zip windows-x64-setup.exe source.zip; do
+  file=$dist/Yapfast-$version-$kind
+  if [[ ! -e $file ]]; then
+    [[ $kind == source.zip ]] && continue
+    echo "scripts/fork-sign: no $file; make it first (FORK.md)" >&2
+    exit 1
+  fi
+  cp "$file" "$out/"
+done
+(cd "$out" && sha256sum Yapfast-* > SHA256SUMS.txt)
+comment="yapfast v$version SHA256SUMS.txt"
+minisign -S -W -s "$key" -m "$out/SHA256SUMS.txt" -t "$comment" -c "Yapfast v$version"
+if [[ $(minisign -V -p packaging/keys/stable.pub -m "$out/SHA256SUMS.txt" -Q) != "$comment" ]]; then
+  echo "scripts/fork-sign: the signature doesn't check against packaging/keys/stable.pub: wrong key?" >&2
+  exit 1
+fi
+# The marker the workflow looks for, so it doesn't build this release again.
+base=v${version%%-*}
+git fetch --quiet --no-tags https://github.com/yapfast/yapfast.git main
+patches=$(git rev-list --reverse --no-merges FETCH_HEAD..HEAD | xargs -r git show | git patch-id --stable | cut -c1-40 | sha256sum | cut -c1-12)
+{
+  echo "Yapfast $base with this fork's changes on top:"
+  echo
+  echo "- A Discord-style \`/\` picker with Frequently Used, each app's commands in their own section and a rail of app icons."
+  echo "- Settings → Plugins: switchable ports of Equicord plugins (MessageLogger, VolumeBooster, FixImagesQuality, BlurNSFW, FullVCPFP, CallTimer, ClearURLs)."
+  echo "- Themes: Equicord, Vencord and BetterDiscord CSS themes ported onto Yapfast: their colours, background picture and font. Rules for Discord's own layout don't carry over."
+  echo
+  echo "Install it with the setup file once. Afterwards it updates itself from this repository: Settings → About → Check for updates."
+  echo
+  echo "What's new upstream in $base: https://github.com/yapfast/yapfast/releases/tag/$base"
+  echo
+  echo "<!-- fork-release base=$base patches=$patches -->"
+} > "$out/notes.md"
+echo
+echo "Ready in $out. Upload every file but notes.md to a new release:"
+echo "  tag v$version, target picker-sections, title \"Yapfast $version\", notes from notes.md."

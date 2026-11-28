@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Builds a release of this fork by hand, for when Actions can't run: the
+# Windows ZIP of this checkout as VERSION, such as 0.4.1-picker.2, in
+# target/dist/discord. Run it in WSL or Linux, in the Nix shell's place:
+#
+#   scripts/fork-build 0.4.1-picker.2
+#
+# Then make the installer on Windows (scripts/fork-installer.ps1) and sign
+# both (scripts/fork-sign). See FORK.md.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+version=${1:?usage: scripts/fork-build VERSION, such as 0.4.1-picker.2}
+case $version in
+  *-picker.*) ;;
+  *) echo "scripts/fork-build: name it as the fork's releases are, such as 0.4.1-picker.2" >&2; exit 2 ;;
+esac
+# set-version changes these two; they go back as they were afterwards, so
+# the commit stays as upstream's version.
+backup=$(mktemp -d)
+cp Cargo.toml Cargo.lock "$backup/"
+trap 'cp "$backup/Cargo.toml" "$backup/Cargo.lock" . && rm -r "$backup"' EXIT
+scripts/set-version "$version"
+nix --extra-experimental-features "nix-command flakes" develop path:./nix#windows \
+  --command scripts/build-windows discord --no-installer
+echo
+echo "Built target/dist/discord/Yapfast-$version-windows-x64.zip."
+echo "Next, in PowerShell on Windows: scripts\\fork-installer.ps1 $version"

@@ -1,8 +1,19 @@
 # This fork
 
-[Yapfast](https://github.com/yapfast/yapfast) with a Discord-style `/`
-picker: "Frequently Used" first, each app's commands in its own section, and
-a rail of app icons beside them. Everything else is upstream's.
+[Yapfast](https://github.com/yapfast/yapfast) with:
+
+- A Discord-style `/` picker: "Frequently Used" first, each app's commands
+  in its own section, and a rail of app icons beside them.
+- **Settings → Plugins**: ports of Equicord plugins, each with a switch:
+  MessageLogger, VolumeBooster, FixImagesQuality, BlurNSFW, FullVCPFP,
+  CallTimer and ClearURLs.
+- **Themes**, on the same page: Equicord, Vencord and BetterDiscord `.css`
+  themes, ported onto Yapfast as they're switched on: their colours,
+  background picture and font. Yapfast isn't a web page, so rules that
+  move, hide or reshape Discord's own elements don't carry over.
+
+How they work: [docs/plugins.md](docs/plugins.md). Everything else is
+upstream's.
 
 ## Getting it
 
@@ -50,6 +61,37 @@ git push --force-with-lease
 
 GitHub turns off a schedule after 60 days with no commits to the repository;
 the Actions tab shows a button that turns it back on.
+
+## Releasing by hand
+
+While Actions can't run, make a release on your own machine, in the same
+form, so installed copies still update to it:
+
+1. In WSL or Linux, with the next number (one more than the last release):
+
+   ```sh
+   scripts/fork-build 0.4.1-picker.2
+   ```
+
+2. In PowerShell, from the same checkout, for the installer:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\fork-installer.ps1 0.4.1-picker.2
+   ```
+
+3. Back in WSL, to sign it with the key `scripts/fork-keys` made:
+
+   ```sh
+   scripts/fork-sign 0.4.1-picker.2
+   ```
+
+4. Push this branch, then on GitHub draft a release: tag
+   `v0.4.1-picker.2` on `picker-sections`, title `Yapfast 0.4.1-picker.2`,
+   the text of `target/release/0.4.1-picker.2/notes.md`, and every other
+   file in that folder attached.
+
+`notes.md` ends with the marker the workflow checks, so once Actions runs
+again it won't build the same release a second time.
 
 ## Setting it up (once)
 
